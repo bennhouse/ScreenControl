@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An external display that is connected but switched off in software always shows in the panel as **Off**, with the button to turn it back on, even when ScreenControl has no record of turning it off (turned off by another app, or a record that was lost). It is found through the port's DisplayPort link (USB-C, Thunderbolt), so a monitor that is unplugged doesn't show.
+- A display that fails to turn back on stays listed as Off while it is still connected, instead of disappearing from the panel (it used to be taken for unplugged, and could then only be turned on by logging out).
 - New icon, redrawn with the rest of the suite from one shared design (same glass parts, light, shadows and safe area on every icon).
 - The panel opens 2 pt under its status item, as macOS places its own menu bar windows (it was 5 pt).
 - Closing the panel: a linear 0.22 s fade of the panel itself (twice the system's), with no white flash. The system faded a snapshot of the window, in which the translucent material showed up white.

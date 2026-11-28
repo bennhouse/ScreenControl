@@ -152,6 +152,9 @@ final class DisplayController: ObservableObject {
         pollTimer = nil
         panelVisible = visible
         guard live, visible else { return }
+        // A display plugged in while switched off may not have triggered a reconfiguration.
+        let offIDs = Set(displays.filter(\.isOff).map(\.id))
+        if DisplayConnections.offlineConnected().contains(where: { !offIDs.contains($0.id) }) { refresh() }
         readBuiltinBrightness()
         readExternalBrightness()
         // Externals without a channel, or whose monitor has not answered yet, are looked for again.
@@ -204,6 +207,11 @@ final class DisplayController: ObservableObject {
         }
         // Displays turned off here are no longer listed by macOS: keep them, to turn them on again.
         items += displays.filter { $0.isOff && !active.contains($0.id) }
+        // Connected displays that are off without a record here (turned off by another app, or
+        // a record that was lost): listed as Off too, so they can always be turned back on.
+        for found in DisplayConnections.offlineConnected() where !items.contains(where: { $0.id == found.id }) {
+            items.append(makeOffItem(found))
+        }
         func rank(_ item: DisplayItem) -> Int {
             item.isBuiltin ? 2 : (CGDisplayIsMain(item.id) != 0 ? 0 : 1)
         }
@@ -236,6 +244,20 @@ final class DisplayController: ObservableObject {
         let key = "\(CGDisplayVendorNumber(id))-\(CGDisplayModelNumber(id))-\(CGDisplaySerialNumber(id))"
         let item = DisplayItem(id: id, name: name, isBuiltin: builtin, key: key)
         loadDim(into: item)
+        return item
+    }
+
+    /// A connected external display found switched off, with no record of its own.
+    private func makeOffItem(_ found: DisplayConnections.Offline) -> DisplayItem {
+        let id = found.id
+        let key = "\(CGDisplayVendorNumber(id))-\(CGDisplayModelNumber(id))-\(CGDisplaySerialNumber(id))"
+        let item = DisplayItem(id: id, name: found.name ?? "External Display", isBuiltin: false, key: key)
+        loadDim(into: item)
+        item.isOff = true
+        item.showsOff = true
+        // Its brightness before it went off is unknown: when it comes back on, it gets the last
+        // brightness set here (with Reduce brightness on, the hardware stays at its minimum).
+        if !item.dimEnabled { item.powerBrightness = defaults.object(forKey: "ddc.\(key).last") as? Double }
         return item
     }
 
@@ -512,8 +534,10 @@ final class DisplayController: ObservableObject {
                 gamma.setFactor(item.dimEnabled ? Self.gammaFactor(item.dimLevel) : 1, for: item.id)
                 if let saved = item.powerBrightness { setBrightness(saved, for: item) }
             }
-            // A display that can't be turned on is no longer there (unplugged): drop it.
-            displays.removeAll { item in turnOn.contains { $0 === item } }
+            // A display that can't be turned on and is no longer connected (unplugged): drop it.
+            // One that is still connected stays listed as Off, to try again.
+            let connected = Set(DisplayConnections.offlineConnected().map(\.id))
+            displays.removeAll { item in turnOn.contains { $0 === item } && !connected.contains(item.id) }
             saveOffRecords()
             return
         }

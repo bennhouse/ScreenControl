@@ -65,6 +65,7 @@ The power button next to each display's name turns the display off in software.
 - **Turning on:** the screen stays black through the moment macOS resets its colours, then fades in to its earlier brightness.
 - **Never all off:** turning off the last display that is on turns another one on in its place, in the same switch.
 - **Persistent:** a display stays off after you quit ScreenControl, and shows as Off when the app opens again.
+- **Never lost:** any external display that is plugged in but off shows as Off, even one turned off by another app.
 - **Restored by macOS:** logging out or restarting turns every display back on. If the only display that is on is unplugged, ScreenControl turns the others back on.
 
 ### Keep Awake
