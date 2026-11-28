@@ -23,6 +23,10 @@ final class DisplayItem: ObservableObject, Identifiable {
     /// What the panel shows: changes as soon as the power button is clicked, so the panel
     /// settles while the screen fades, instead of jumping once macOS has switched.
     @Published var showsOff = false
+    /// Off, and seen on a port's DisplayPort link (USB-C, Thunderbolt) while off: once that link
+    /// goes down (unplugged) it is no longer listed. Displays never seen on one (an HDMI port,
+    /// a DisplayLink dock) stay listed, as there is no way to tell.
+    var onLink = false
 
     var ddc: DDCChannel?
     /// The monitor has answered a brightness read on its DDC channel at least once. A monitor
@@ -112,6 +116,7 @@ final class DisplayController: ObservableObject {
             item.isOff = true
             item.showsOff = true
             item.powerBrightness = record.brightness
+            item.onLink = record.onLink ?? false
             loadDim(into: item)
             return item
         }
@@ -152,9 +157,13 @@ final class DisplayController: ObservableObject {
         pollTimer = nil
         panelVisible = visible
         guard live, visible else { return }
-        // A display plugged in while switched off may not have triggered a reconfiguration.
+        // A display plugged in or unplugged while switched off may not have triggered a
+        // reconfiguration.
         let offIDs = Set(displays.filter(\.isOff).map(\.id))
-        if DisplayConnections.offlineConnected().contains(where: { !offIDs.contains($0.id) }) { refresh() }
+        let linked = Set(DisplayConnections.offlineConnected().map(\.id))
+        if !linked.isSubset(of: offIDs) || displays.contains(where: { $0.isOff && $0.onLink != linked.contains($0.id) }) {
+            refresh()
+        }
         readBuiltinBrightness()
         readExternalBrightness()
         // Externals without a channel, or whose monitor has not answered yet, are looked for again.
@@ -206,10 +215,14 @@ final class DisplayController: ObservableObject {
             item.showsOff = false
         }
         // Displays turned off here are no longer listed by macOS: keep them, to turn them on again.
-        items += displays.filter { $0.isOff && !active.contains($0.id) }
+        // Those whose link went down were unplugged: no longer listed.
+        let linked = DisplayConnections.offlineConnected()
+        let linkedIDs = Set(linked.map(\.id))
+        items += displays.filter { $0.isOff && !active.contains($0.id) && !($0.onLink && !linkedIDs.contains($0.id)) }
+        for item in items where item.isOff && linkedIDs.contains(item.id) { item.onLink = true }
         // Connected displays that are off without a record here (turned off by another app, or
         // a record that was lost): listed as Off too, so they can always be turned back on.
-        for found in DisplayConnections.offlineConnected() where !items.contains(where: { $0.id == found.id }) {
+        for found in linked where !items.contains(where: { $0.id == found.id }) {
             items.append(makeOffItem(found))
         }
         func rank(_ item: DisplayItem) -> Int {
@@ -255,6 +268,7 @@ final class DisplayController: ObservableObject {
         loadDim(into: item)
         item.isOff = true
         item.showsOff = true
+        item.onLink = true
         // Its brightness before it went off is unknown: when it comes back on, it gets the last
         // brightness set here (with Reduce brightness on, the hardware stays at its minimum).
         if !item.dimEnabled { item.powerBrightness = defaults.object(forKey: "ddc.\(key).last") as? Double }
@@ -437,6 +451,7 @@ final class DisplayController: ObservableObject {
         var name: String
         var builtin: Bool
         var brightness: Double?
+        var onLink: Bool?
     }
 
     private static let offRecordsKey = "power.offDisplays"
@@ -449,7 +464,7 @@ final class DisplayController: ObservableObject {
     private func saveOffRecords() {
         guard live else { return }
         let records = displays.filter(\.isOff).map {
-            OffRecord(id: $0.id, key: $0.key, name: $0.name, builtin: $0.isBuiltin, brightness: $0.powerBrightness)
+            OffRecord(id: $0.id, key: $0.key, name: $0.name, builtin: $0.isBuiltin, brightness: $0.powerBrightness, onLink: $0.onLink)
         }
         if records.isEmpty {
             defaults.removeObject(forKey: Self.offRecordsKey)
