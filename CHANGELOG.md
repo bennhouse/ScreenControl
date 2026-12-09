@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.5
+
+- Turning an external display off no longer holds up the app while its brightness is set to minimum over DDC: the write goes out in the background, still before the display is switched off.
+- Launch at Login is no longer turned on by itself at first launch: it is the menu item's to choose.
+- The sliders are read and adjusted by VoiceOver as standard sliders (Brightness, Dimming, Keyboard Brightness).
 
 - Fix for displays (such as a Samsung TV on HDMI) that kept connecting and disconnecting while ScreenControl was running, and went off again when the panel opened. Some displays drop their link when they get DDC requests they don't understand, and every reconnection sent a new one. A display that has never answered DDC is now asked only once things are quiet, once per connection, never when the panel opens, and never again if it drops off right after. Displays that answer DDC behave as before.
 - The menu bar icon can be moved with ⌘-drag, like other menu bar items, and keeps its place across launches. Clicks on the icon were all taken before the button saw them, ⌘-clicks included, so the drag never started; ⌘-clicks now go to the button.
