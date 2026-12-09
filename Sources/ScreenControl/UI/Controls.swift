@@ -85,6 +85,22 @@ struct CCSlider: View {
             )
         }
         .frame(height: height)
+        // VoiceOver (and Accessibility clients) see a standard slider, as in Levels.
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { min(max(value, 0), 1) }, set: { onChange($0) }), in: 0...1) {
+                Text(accessibilityName)
+            }
+            .accessibilityLabel(accessibilityName)
+            .disabled(!enabled)
+        }
+    }
+
+    private var accessibilityName: String {
+        switch glyph {
+        case .sun: return "Brightness"
+        case .dim: return "Dimming"
+        case .keyboard: return "Keyboard Brightness"
+        }
     }
 
     @ViewBuilder private var glyphView: some View {

@@ -84,8 +84,8 @@ enum PrivateAPI {
         let postSel = Selector(("postChangeNotification:completionHandler:"))
         if let setDarkThemeNotifying,
            let transitionClass = NSClassFromString("NSGlobalPreferenceTransition") as AnyObject?,
-           transitionClass.responds(to: Selector(("transition"))),
-           let transition = transitionClass.perform(Selector(("transition")))?.takeUnretainedValue() as? NSObject,
+           transitionClass.responds(to: NSSelectorFromString("transition")),
+           let transition = transitionClass.perform(NSSelectorFromString("transition"))?.takeUnretainedValue() as? NSObject,
            transition.responds(to: postSel) {
             activeTransition = transition
             setDarkThemeNotifying(on, false)

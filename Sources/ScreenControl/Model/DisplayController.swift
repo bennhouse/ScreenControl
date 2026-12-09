@@ -584,20 +584,22 @@ final class DisplayController: ObservableObject {
     private func switchPower(turnOn: [DisplayItem], turnOff: [DisplayItem]) {
         gamma.guardTables(excluding: Set((turnOn + turnOff).map(\.id)))
 
-        // Displays going off: hardware brightness to minimum, remembering it for later.
+        // Displays going off: hardware brightness to minimum, remembering it for later. The DDC
+        // writes go out on the background queue, still before the displays are reconfigured.
+        var ddcOff: [DDCChannel] = []
         for item in turnOff {
             if item.isBuiltin {
                 item.powerBrightness = PrivateAPI.brightness(of: item.id)
                 PrivateAPI.setBrightness(0, of: item.id)
             } else if item.canSetBrightness, let channel = item.ddc {
                 item.powerBrightness = item.dimEnabled ? (item.savedBrightness ?? item.brightness) : item.brightness
-                let channelCopy = channel
-                DispatchQueue.global(qos: .userInitiated).sync { channelCopy.writeNow(0x10, value: 0) }
+                ddcOff.append(channel)
             }
         }
 
         let changes = turnOn.map { ($0.id, true) } + turnOff.map { ($0.id, false) }
         DispatchQueue.global(qos: .userInitiated).async {
+            for channel in ddcOff { channel.writeNow(0x10, value: 0) }
             var ok = PrivateAPI.setDisplaysEnabled(changes)
             if !ok && changes.count > 1 {
                 // One change at a time, the display coming on first.
