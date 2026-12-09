@@ -93,14 +93,22 @@ final class DisplayController: ObservableObject {
     private var observedBrightness: Set<CGDirectDisplayID> = []
     private var panelVisible = false
     private let live: Bool
+    /// Which external displays may be asked over DDC (see `DDCGate`).
+    private var ddcGate: DDCGate
+    /// The last display reconfiguration: displays that have never answered DDC are asked only
+    /// once things have been quiet for a moment.
+    private var lastReconfiguration = Date()
+    private var ddcLater: DispatchWorkItem?
 
     init(live: Bool = true) {
         self.live = live
+        ddcGate = DDCGate(defaults: live ? .standard : nil)
     }
 
     /// For snapshots: a fixed set of displays, no hardware access.
     init(mock: [DisplayItem]) {
         live = false
+        ddcGate = DDCGate(defaults: nil)
         displays = mock
     }
 
@@ -121,10 +129,11 @@ final class DisplayController: ObservableObject {
             return item
         }
         refresh()
-        CGDisplayRegisterReconfigurationCallback({ _, flags, context in
+        CGDisplayRegisterReconfigurationCallback({ display, flags, context in
             guard let context, !flags.contains(.beginConfigurationFlag) else { return }
             let controller = Unmanaged<DisplayController>.fromOpaque(context).takeUnretainedValue()
             DispatchQueue.main.async {
+                controller.noteReconfiguration(display, flags)
                 controller.gamma.guardTables()
                 controller.scheduleRefresh()
             }
@@ -166,10 +175,36 @@ final class DisplayController: ObservableObject {
         }
         readBuiltinBrightness()
         readExternalBrightness()
-        // Externals without a channel, or whose monitor has not answered yet, are looked for again.
-        if displays.contains(where: { !$0.isBuiltin && !$0.isOff && !$0.canSetBrightness }) { connectDDC() }
+        // Externals without a channel, or whose monitor has not answered yet, are looked for
+        // again: only those known to answer DDC (one still waking up). Asking a display that
+        // never answers can make it drop its link.
+        if displays.contains(where: { !$0.isBuiltin && !$0.isOff && !$0.canSetBrightness && ddcGate.mayRetry($0.key) }) { connectDDC() }
         pollTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
             self?.readBuiltinBrightness()
+        }
+    }
+
+    /// Seen as it happens, not in `refresh`: its debounce can swallow a display that is removed
+    /// and added again.
+    private func noteReconfiguration(_ display: CGDirectDisplayID, _ flags: CGDisplayChangeSummaryFlags) {
+        lastReconfiguration = Date()
+        let removed = flags.contains(.removeFlag) || flags.contains(.disabledFlag)
+        guard let item = displays.first(where: { $0.id == display }), !item.isBuiltin else {
+            if flags.contains(.addFlag) { NSLog("ScreenControl: display %u added", display) }
+            return
+        }
+        NSLog("ScreenControl: display %u (%@) %@", display, item.key, removed ? "removed" : flags.contains(.addFlag) ? "added" : "changed")
+        guard removed else { return }
+        noteGone(item)
+    }
+
+    private func noteGone(_ item: DisplayItem) {
+        // Turned off here, or on its way back on: not a drop.
+        guard !item.isOff, !item.isSwitching, turnedOnAt[item.id] == nil else { return }
+        if ddcGate.noteRemoved(item.key, at: Date()) {
+            NSLog("ScreenControl: display %@ dropped off right after a DDC request it never answered: no more DDC for it", item.key)
+            item.ddc = nil
+            item.canSetBrightness = false
         }
     }
 
@@ -207,6 +242,7 @@ final class DisplayController: ObservableObject {
 
         for old in displays where !active.contains(old.id) && !old.isOff && turnedOnAt[old.id] == nil && !old.isSwitching {
             gamma.forget(old.id)
+            if !old.isBuiltin { noteGone(old) }
         }
         var items = active.map { id in displays.first { $0.id == id } ?? makeItem(id) } + arriving
         // A display that is listed again was turned on elsewhere (or by logging out).
@@ -331,24 +367,57 @@ final class DisplayController: ObservableObject {
     /// Matches external displays to DDC channels and reads their brightness. A monitor that is
     /// still waking up may not answer: up to three more attempts follow, two seconds apart.
     private func connectDDC(attempt: Int = 0) {
+        ddcLater?.cancel()
+        ddcLater = nil
         let externals = displays.filter { !$0.isBuiltin && !$0.isOff }
         guard !externals.isEmpty else { return }
         ddcGeneration += 1
         let generation = ddcGeneration
+        // Displays that have never answered wait for a quiet configuration and get one round.
+        let quiet = Date().timeIntervalSince(lastReconfiguration)
+        var asked: Set<CGDirectDisplayID> = []
+        var wait: TimeInterval?
+        for item in externals {
+            switch ddcGate.decide(item.key, quietFor: quiet) {
+            case .ask: asked.insert(item.id)
+            case .later(let delay): wait = min(wait ?? delay, delay)
+            case .never: break
+            }
+        }
+        if let wait {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, generation == self.ddcGeneration else { return }
+                self.connectDDC(attempt: attempt)
+            }
+            ddcLater = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.05, execute: work)
+        }
         let specs = externals.map { ($0.id, CGDisplayVendorNumber($0.id), CGDisplayModelNumber($0.id), CGDisplaySerialNumber($0.id)) }
+        let now = Date()
+        for item in externals where asked.contains(item.id) && !ddcGate.hasAnswered(item.key) {
+            ddcGate.noteAsked(item.key, at: now)
+            NSLog("ScreenControl: asking display %@ over DDC for the first time on this connection", item.key)
+        }
+        // Nothing to ask yet: displays not asked keep whatever they had.
+        guard !asked.isEmpty else { return }
         DispatchQueue.global(qos: .userInitiated).async {
+            // Every display is matched (so channels pair up as before), only those allowed are asked.
             let channels = DDC.match(specs.map { (id: $0.0, vendor: $0.1, model: $0.2, serial: $0.3) }, DDC.discover())
+                .filter { asked.contains($0.key) }
             var values: [CGDirectDisplayID: (current: UInt16, maximum: UInt16)] = [:]
             for (id, channel) in channels {
                 values[id] = channel.read(0x10)
             }
             DispatchQueue.main.async {
                 guard generation == self.ddcGeneration else { return }
-                NSLog("ScreenControl: DDC matched %d of %d external displays, %d answered", channels.count, specs.count, values.count)
-                for item in self.displays where !item.isBuiltin && !item.isOff {
+                NSLog("ScreenControl: DDC asked %d of %d external displays (%d matched), %d answered", asked.count, specs.count, channels.count, values.count)
+                for item in self.displays where !item.isBuiltin && !item.isOff && asked.contains(item.id) {
                     item.ddc = channels[item.id]
                     if item.ddc == nil { item.ddcAnswered = false }
-                    if values[item.id] != nil { item.ddcAnswered = true }
+                    if values[item.id] != nil {
+                        item.ddcAnswered = true
+                        self.ddcGate.noteAnswered(item.key)
+                    }
                     item.canSetBrightness = item.ddc != nil && item.ddcAnswered
                     if let value = values[item.id], item.id != self.draggingDisplay {
                         item.ddcMaximum = value.maximum
@@ -360,7 +429,9 @@ final class DisplayController: ObservableObject {
                         self.rampBrightness(item, to: pending, duration: 0.5)
                     }
                 }
-                if values.count < specs.count, attempt < 3 {
+                // Retries (a monitor still waking up) only for displays known to answer.
+                let retry = self.displays.contains { !$0.isBuiltin && !$0.isOff && asked.contains($0.id) && values[$0.id] == nil && self.ddcGate.mayRetry($0.key) }
+                if retry, attempt < 3 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                         guard generation == self.ddcGeneration else { return }
                         self.connectDDC(attempt: attempt + 1)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix for displays (such as a Samsung TV on HDMI) that kept connecting and disconnecting while ScreenControl was running, and went off again when the panel opened. Some displays drop their link when they get DDC requests they don't understand, and every reconnection sent a new one. A display that has never answered DDC is now asked only once things are quiet, once per connection, never when the panel opens, and never again if it drops off right after. Displays that answer DDC behave as before.
+- The menu bar icon can be moved with ⌘-drag, like other menu bar items, and keeps its place across launches. Clicks on the icon were all taken before the button saw them, ⌘-clicks included, so the drag never started; ⌘-clicks now go to the button.
 - An external display that is connected but switched off in software always shows in the panel as **Off**, with the button to turn it back on, even when ScreenControl has no record of turning it off (turned off by another app, or a record that was lost). It is found through the port's DisplayPort link (USB-C, Thunderbolt), so a monitor that is unplugged doesn't show.
 - A display that is off and then unplugged leaves the panel (it stayed listed as Off), and shows again as Off when it is plugged back in, since macOS keeps it off. This works for displays seen on a USB-C or Thunderbolt link; others (an HDMI port, a DisplayLink dock) stay listed as before.
 - A display that fails to turn back on stays listed as Off while it is still connected, instead of disappearing from the panel (it used to be taken for unplugged, and could then only be turned on by logging out).

@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Variable length: the item is as wide as its icon. A square item is as wide as the menu
         // bar is tall, and a resolution with a thinner menu bar cut the icon off at the sides.
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // A fixed name keeps the position the icon was ⌘-dragged to across launches.
+        statusItem.autosaveName = "ScreenControlStatusItem"
         if let button = statusItem.button {
             button.image = StatusIcon.image(keepAwake: false)
             button.imagePosition = .imageOnly
@@ -40,6 +42,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // icon flickered. The action above stays for VoiceOver and other accessibility clicks.
         statusClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, let window = event.window, window.className.contains("StatusBar") else { return event }
+            // ⌘-drag rearranges menu bar items, and the button itself runs that drag: let it
+            // through untouched, or the icon could not be moved.
+            if event.modifierFlags.contains(.command) { return event }
             self.handleStatusClick(event)
             return nil
         }
