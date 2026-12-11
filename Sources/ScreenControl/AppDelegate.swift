@@ -335,17 +335,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         forItem.submenu = durations
         menu.addItem(forItem)
         if keepAwake.isActive {
-            let status: String
+            func formatTime(_ date: Date) -> String {
+                if Calendar.current.isDateInToday(date) {
+                    return date.formatted(date: .omitted, time: .shortened)
+                }
+                return date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+            }
+            let info = NSMenuItem(title: "", action: nil, keyEquivalent: "")
             if let end = keepAwake.endDate {
-                let time = end.formatted(date: Calendar.current.isDateInToday(end) ? .omitted : .abbreviated, time: .shortened)
-                status = "Keeping awake until \(time)"
+                let time = formatTime(end)
+                if Calendar.current.isDateInToday(end) {
+                    info.title = "Keeping awake until \(time)"
+                } else {
+                    info.title = "Keeping awake"
+                    info.subtitle = "Until \(time)"
+                }
             } else {
                 // On until turned off, but never longer than 24 hours.
                 let limit = keepAwake.limitDate ?? Date().addingTimeInterval(KeepAwake.maximumDuration)
-                let time = limit.formatted(date: Calendar.current.isDateInToday(limit) ? .omitted : .abbreviated, time: .shortened)
-                status = "Keeping awake until turned off (at most until \(time))"
+                info.title = "Keeping awake until turned off"
+                info.subtitle = "At most until \(formatTime(limit))"
             }
-            let info = NSMenuItem(title: status, action: nil, keyEquivalent: "")
             info.isEnabled = false
             menu.addItem(info)
         }

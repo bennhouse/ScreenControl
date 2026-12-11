@@ -2,6 +2,7 @@
 
 ## 1.5
 
+- Keep Awake in the menu: the end time on a second, smaller line ("Until 14 Dec, 09:30"), with the date only when it isn't today.
 - Turning an external display off no longer holds up the app while its brightness is set to minimum over DDC: the write goes out in the background, still before the display is switched off.
 - Launch at Login is no longer turned on by itself at first launch: it is the menu item's to choose.
 - The sliders are read and adjusted by VoiceOver as standard sliders (Brightness, Dimming, Keyboard Brightness).
